@@ -7,25 +7,31 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 address="${VDB_ADDRESS:-127.0.0.1:55555}"
-provider_config="${root}/mw_com_provider/generated/mw_com_provider_config.json"
-score_config="${root}/mw_com_provider/generated/bcm_config_lola_config.json"
-service_manifest="${root}/etc/body_control_module_lola_config.json"
+provider_config="${root}/mw_com_provider/generated/socketcan_provider_config.json"
+score_config="${root}/mw_com_provider/generated/socketcan_provider_lola_config.json"
+service_manifest="${root}/etc/body_control_module_socketcan_lola_config.json"
+bridge_manifest="${root}/etc/socketcan_bridge_lola_config.json"
 run_mode="${BODY_CONTROL_RUN_MODE:-both}"
 broker_pid=""
 app_pid=""
+bridge_pid=""
 
-for required in databroker-mw-com databroker-cli body-control-module-example; do
+for required in databroker-mw-com databroker-cli body-control-module-example socketcan-bridge; do
     if [[ ! -x "${root}/${required}" ]]; then
         printf 'ERROR: Required BCM package executable is missing: %s\n' "${root}/${required}" >&2
         exit 1
     fi
 done
-for required in "${provider_config}" "${score_config}" "${service_manifest}"; do
+for required in "${provider_config}" "${score_config}" "${service_manifest}" "${bridge_manifest}"; do
     if [[ ! -f "${required}" ]]; then
         printf 'ERROR: Required BCM package config is missing: %s\n' "${required}" >&2
         exit 1
     fi
 done
+if ! ip link show dev vcan0 >/dev/null 2>&1; then
+    printf 'ERROR: vcan0 is unavailable. Create and enable the Linux vcan0 interface before starting the demo.\n' >&2
+    exit 1
+fi
 
 broker_port="${address##*:}"
 if ss -Hltnp "sport = :${broker_port}" | rg -q .; then
@@ -35,12 +41,12 @@ if ss -Hltnp "sport = :${broker_port}" | rg -q .; then
 fi
 
 cleanup() {
-    for pid in "${app_pid}" "${broker_pid}"; do
+    for pid in "${app_pid}" "${bridge_pid}" "${broker_pid}"; do
         if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
             kill "${pid}" 2>/dev/null || true
         fi
     done
-    for pid in "${app_pid}" "${broker_pid}"; do
+    for pid in "${app_pid}" "${bridge_pid}" "${broker_pid}"; do
         if [[ -n "${pid}" ]]; then
             wait "${pid}" 2>/dev/null || true
         fi
@@ -80,4 +86,6 @@ fi
     --run-mode "${run_mode}" \
     --service-instance-manifest "${service_manifest}" &
 app_pid=$!
-wait "${app_pid}"
+"${root}/socketcan-bridge" --sample-source --lola-config "${bridge_manifest}" &
+bridge_pid=$!
+wait -n "${app_pid}" "${bridge_pid}"

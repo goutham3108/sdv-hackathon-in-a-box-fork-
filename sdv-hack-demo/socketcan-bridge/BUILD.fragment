@@ -1,0 +1,35 @@
+rust_library(
+    name = "can_protocol",
+    srcs = ["can_protocol.rs"],
+    crate_name = "can_protocol",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+)
+
+rust_binary(
+    name = "socketcan-bridge",
+    srcs = [
+        "horn_shm.rs",
+        "socketcan.rs",
+        "socketcan_bridge_main.rs",
+    ],
+    crate_root = "socketcan_bridge_main.rs",
+    edition = "2024",
+    features = ["link_std_cpp_lib"],
+    deps = [
+        ":can_protocol",
+        "//score/mw/com/example/vehicle-dynamics-example/com-api-gen",
+        "//score/mw/com/rust:score_com",
+        "@score_baselibs//score/log_rust/score_log",
+        "@score_baselibs//score/log_rust/stdout_logger",
+        "@score_communication_crate_index//:clap",
+        "@score_communication_crate_index//:libc",
+    ],
+)
+
+rust_test(
+    name = "can_protocol_test",
+    srcs = ["can_protocol.rs"],
+    crate_name = "can_protocol_test",
+    edition = "2024",
+)

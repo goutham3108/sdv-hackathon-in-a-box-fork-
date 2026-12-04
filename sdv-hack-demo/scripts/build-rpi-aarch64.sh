@@ -46,21 +46,27 @@ cross_ar="${AARCH64_AR:-${toolchain_root}/toolchain/bin/aarch64-none-linux-gnu-a
 [[ -x "$cross_gcc" ]] || fail "AArch64 C compiler not executable: ${cross_gcc}"
 [[ -x "$cross_ar" ]] || fail "AArch64 archiver not executable: ${cross_ar}"
 
-printf '\n[1/6] Building Communication examples for AArch64...\n'
+printf '\n[1/6] Building the Body Control example and SocketCAN bridge for AArch64...\n'
 (
     cd "$communication_root"
     bazel build --config=linux_aarch64_score_gcc_12_2_0_posix \
-    //score/mw/com/example/vehicle-dynamics-example:vehicle-dynamics-example \
-    //score/mw/com/example/vehicle-dynamics-example:body-control-module-example
+        //score/mw/com/example/vehicle-dynamics-example:body-control-module-example
 )
+bash "${script_dir}/build-socketcan-bridge.sh" \
+    --config=linux_aarch64_score_gcc_12_2_0_posix
 
 score_com_bazel_bin="$(cd "$communication_root" && bazel info bazel-bin)"
+socketcan_build_root="${SOCKETCAN_BUILD_ROOT:-${workspace_root}/sdv-hack-demo/.build/communication}"
+socketcan_bazel_bin="$(cd "$socketcan_build_root" && bazel info bazel-bin)"
 score_com_example_dir="${score_com_bazel_bin}/score/mw/com/example/vehicle-dynamics-example"
+socketcan_example_dir="${socketcan_bazel_bin}/score/mw/com/example/vehicle-dynamics-example"
 score_com_link_params="${score_com_example_dir}/body-control-module-example-0.params"
 body_control_binary="${score_com_example_dir}/body-control-module-example"
+socketcan_bridge_binary="${socketcan_example_dir}/socketcan-bridge"
 body_control_manifest="${communication_root}/score/mw/com/example/vehicle-dynamics-example/etc/body_control_module_lola_config.json"
 [[ -f "$score_com_link_params" ]] || fail "S-CORE link params not found: ${score_com_link_params}"
 [[ -x "$body_control_binary" ]] || fail "BodyControl application was not built: ${body_control_binary}"
+[[ -x "$socketcan_bridge_binary" ]] || fail "SocketCAN bridge was not built: ${socketcan_bridge_binary}"
 [[ -f "$body_control_manifest" ]] || fail "BodyControl LoLa manifest not found: ${body_control_manifest}"
 
 export SCORE_COM_BAZEL_BIN="$score_com_bazel_bin"
@@ -99,8 +105,12 @@ done
 body_control_description="$(file -b "$body_control_binary")"
 printf '%-28s %s\n' "body-control-module-example" "$body_control_description"
 [[ "$body_control_description" == *"ARM aarch64"* ]] || fail "Not an ARM64 executable: ${body_control_binary}"
+socketcan_bridge_description="$(file -b "$socketcan_bridge_binary")"
+printf '%-28s %s\n' "socketcan-bridge" "$socketcan_bridge_description"
+[[ "$socketcan_bridge_description" == *"ARM aarch64"* ]] || fail "Not an ARM64 executable: ${socketcan_bridge_binary}"
 
 printf '\nAll requested Raspberry Pi targets built successfully.\n'
 printf 'Output directory: %s/target/%s/release\n' "$kuksa_root" "$target"
 printf 'BodyControl application: %s\n' "$body_control_binary"
+printf 'SocketCAN bridge: %s\n' "$socketcan_bridge_binary"
 printf 'BodyControl LoLa manifest: %s\n' "$body_control_manifest"

@@ -1,0 +1,23 @@
+{
+  "provider_name": "socketcan_horn_provider",
+  "queue_capacity": 256,
+  "stale_after_ms": 1000,
+  "mappings": [
+    {
+      "signal_id": 2,
+      "vss_path": "Vehicle.Body.Horn.IsActive",
+      "datatype": "bool",
+      "service": "/body_control_module_rx",
+      "instance": "network_rx",
+      "member": "horn_state",
+      "direction": "bidirectional",
+      "cycle_time_ms": 100,
+      "required_quality": "valid",
+      "actuation_binding": {
+        "service": "/body_control_module_tx",
+        "instance": "local_tx",
+        "member": "horn_state"
+      }
+    }
+  ]
+}

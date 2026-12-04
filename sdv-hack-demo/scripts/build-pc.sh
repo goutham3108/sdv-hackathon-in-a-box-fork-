@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd "${script_dir}/../.." && pwd)"
+communication_root="${COMMUNICATION_ROOT:-${repo_root}/communication}"
+build_root="${SOCKETCAN_BUILD_ROOT:-${repo_root}/sdv-hack-demo/.build/communication}"
+pc_root="${repo_root}/sdv-hack-demo/.build/pc-demo"
+kuksa_root="${repo_root}/sdv-hack-demo/.build/kuksa-pc"
+source "${repo_root}/sdv-hack-demo/patches/databroker-baseline.env"
+
+[[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || {
+    printf 'ERROR: This build targets an x86-64 Linux PC.\n' >&2
+    exit 1
+}
+
+if [[ ! -e "${kuksa_root}" ]]; then
+    git clone --local --no-hardlinks "${repo_root}/kuksa-databroker" "${kuksa_root}"
+    git -C "${kuksa_root}" checkout --detach "${KUKSA_DATABROKER_COMMIT}"
+fi
+[[ -e "${kuksa_root}/.git" ]] || {
+    printf 'ERROR: Expected an isolated Git checkout at %s; existing directory was not changed.\n' "${kuksa_root}" >&2
+    exit 1
+}
+if [[ ! -f "${kuksa_root}/proto/kuksa/val/v2/val.proto" ]]; then
+    git clone --local --no-hardlinks "${repo_root}/kuksa-databroker/proto" "${kuksa_root}/proto"
+    git -C "${kuksa_root}/proto" checkout --detach "${KUKSA_PROTO_COMMIT}"
+fi
+KUKSA_ROOT="${kuksa_root}" bash "${script_dir}/apply-patches.sh"
+
+bash "${script_dir}/build-socketcan-bridge.sh"
+export SCORE_COM_BAZEL_BIN="$(cd "${build_root}" && bazel info bazel-bin)"
+example_dir="${SCORE_COM_BAZEL_BIN}/score/mw/com/example/vehicle-dynamics-example"
+export SCORE_COM_LINK_PARAMS="${example_dir}/body-control-module-example-0.params"
+export SCORE_COM_VEHICLE_GEN_LIB_DIR="${example_dir}/com-api-gen"
+export CARGO_TARGET_DIR="${repo_root}/sdv-hack-demo/.build/pc-target"
+
+(
+    cd "${kuksa_root}"
+    cargo +stable build --locked --release --target x86_64-unknown-linux-gnu \
+        -p databroker-mw-com -p databroker-cli
+)
+
+python3 "${repo_root}/sdv-hack-demo/tools/configure_socketcan_demo.py" \
+    --body-manifest "${communication_root}/score/mw/com/example/vehicle-dynamics-example/etc/mw_com_config.json" \
+    --provider-config "${repo_root}/sdv-hack-demo/can-test/horn_provider_config.json" \
+    --provider-lola-config "${communication_root}/score/mw/com/example/vehicle-dynamics-example/etc/mw_com_config.json" \
+    --horn-profile \
+    --output-root "${pc_root}"
+
+for binary in "${example_dir}/body-control-module-example" "${example_dir}/socketcan-bridge" \
+    "${CARGO_TARGET_DIR}/x86_64-unknown-linux-gnu/release/databroker-mw-com" \
+    "${CARGO_TARGET_DIR}/x86_64-unknown-linux-gnu/release/databroker-cli"; do
+    file "${binary}"
+    file -b "${binary}" | grep -q 'x86-64' || {
+        printf 'ERROR: Not an x86-64 executable: %s\n' "${binary}" >&2
+        exit 1
+    }
+    ldd "${binary}" > "${pc_root}/dependencies.txt"
+    if grep -q 'not found' "${pc_root}/dependencies.txt"; then
+        cat "${pc_root}/dependencies.txt" >&2
+        exit 1
+    fi
+done
+printf 'PC binaries and CAN configurations built. Run: bash %s/package-pc.sh\n' "${script_dir}"
