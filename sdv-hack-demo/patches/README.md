@@ -35,10 +35,6 @@ From the repository root:
 bash sdv-hack-demo/scripts/apply-patches.sh
 ```
 
-Set `KUKSA_ROOT` to apply and verify the same patches in a separate checkout.
-The PC build uses this with the pinned isolated checkout at
-`sdv-hack-demo/.build/kuksa-pc/`; it does not modify the existing external checkout.
-
 The build script runs this automatically before compiling the ARM64 Databroker
 and Body Control example. Keep the provider, composition, generated config,
 LoLa config, and application artifacts from the same build together.

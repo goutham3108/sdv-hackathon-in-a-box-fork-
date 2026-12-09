@@ -27,7 +27,28 @@ if [[ ! -f "${kuksa_root}/proto/kuksa/val/v2/val.proto" ]]; then
     git clone --local --no-hardlinks "${repo_root}/kuksa-databroker/proto" "${kuksa_root}/proto"
     git -C "${kuksa_root}/proto" checkout --detach "${KUKSA_PROTO_COMMIT}"
 fi
-KUKSA_ROOT="${kuksa_root}" bash "${script_dir}/apply-patches.sh"
+patch_workspace="$(mktemp -d "${repo_root}/sdv-hack-demo/.build/can-patches.XXXXXX")"
+cleanup_patch_workspace() {
+    rm -f -- "${patch_workspace}/kuksa-databroker" \
+        "${patch_workspace}/sdv-hack-demo/scripts/apply-patches.sh" \
+        "${patch_workspace}/sdv-hack-demo/patches/databroker-baseline.env" \
+        "${patch_workspace}/sdv-hack-demo/patches/mw-com-provider-demo.patch" \
+        "${patch_workspace}/sdv-hack-demo/patches/databroker-mw-com-demo.patch"
+    rmdir -- "${patch_workspace}/sdv-hack-demo/scripts" \
+        "${patch_workspace}/sdv-hack-demo/patches" \
+        "${patch_workspace}/sdv-hack-demo" "${patch_workspace}"
+}
+trap cleanup_patch_workspace EXIT
+mkdir -p "${patch_workspace}/sdv-hack-demo/scripts" "${patch_workspace}/sdv-hack-demo/patches"
+ln -s "${kuksa_root}" "${patch_workspace}/kuksa-databroker"
+cp "${script_dir}/apply-patches.sh" "${patch_workspace}/sdv-hack-demo/scripts/"
+cp "${repo_root}/sdv-hack-demo/patches/databroker-baseline.env" \
+    "${repo_root}/sdv-hack-demo/patches/mw-com-provider-demo.patch" \
+    "${repo_root}/sdv-hack-demo/patches/databroker-mw-com-demo.patch" \
+    "${patch_workspace}/sdv-hack-demo/patches/"
+bash "${patch_workspace}/sdv-hack-demo/scripts/apply-patches.sh"
+cleanup_patch_workspace
+trap - EXIT
 
 bash "${script_dir}/build-socketcan-bridge.sh"
 export SCORE_COM_BAZEL_BIN="$(cd "${build_root}" && bazel info bazel-bin)"

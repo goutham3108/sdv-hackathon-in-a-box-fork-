@@ -5,7 +5,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-kuksa_root="${KUKSA_ROOT:-${repo_root}/kuksa-databroker}"
+kuksa_root="${repo_root}/kuksa-databroker"
 source "${repo_root}/sdv-hack-demo/patches/databroker-baseline.env"
 patches=(
     "${repo_root}/sdv-hack-demo/patches/mw-com-provider-demo.patch"
@@ -51,15 +51,15 @@ fi
 # Check both patches before modifying either set of sources.
 pending=()
 for patch in "${patches[@]}"; do
-    if git -C "$kuksa_root" apply --ignore-whitespace --reverse --check "$patch" 2>/dev/null; then
+    if git -C "$kuksa_root" apply --reverse --check "$patch" 2>/dev/null; then
         printf 'Already applied: %s\n' "$patch"
     else
-        git -C "$kuksa_root" apply --ignore-whitespace --check "$patch"
+        git -C "$kuksa_root" apply --check "$patch"
         pending+=("$patch")
     fi
 done
 
 for patch in "${pending[@]}"; do
-    git -C "$kuksa_root" apply --ignore-whitespace "$patch"
+    git -C "$kuksa_root" apply "$patch"
     printf 'Applied: %s\n' "$patch"
 done
