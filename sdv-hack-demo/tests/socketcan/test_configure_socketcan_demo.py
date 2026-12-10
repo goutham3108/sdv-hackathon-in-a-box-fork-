@@ -19,6 +19,7 @@ def service_instance(specifier, instance_id):
             "instanceId": instance_id,
             "allowedProvider": {"QM": [4001, 4002, 0]},
             "allowedConsumer": {"QM": [4001, 4002, 0]},
+            "events": [],
         }],
     }
 
@@ -156,6 +157,51 @@ class GatewayHornConfigTests(unittest.TestCase):
         self.manifest["serviceInstances"][0]["instances"][0]["instanceId"] = 32766
         with self.assertRaisesRegex(ValueError, "instance ID 32766"):
             configure.prepare_horn_configs(self.provider, self.manifest)
+
+
+class VolvoProfileConfigTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(__file__).resolve().parents[2]
+        self.provider = json.loads((root / "can-test/volvo_provider_config.json").read_text())
+        self.manifest = {
+            "global": {"applicationID": 4001},
+            "serviceInstances": [
+                service_instance(configure.BODY_CONTROL_INSTANCE, 1),
+                service_instance("/standard_vehicle_actuators", 2),
+            ],
+        }
+        for item in self.manifest["serviceInstances"]:
+            item["instances"][0]["events"] = [{"eventName": "vehicle_speed"}]
+
+    def test_routes_can_feedback_and_kuksa_actuation_via_existing_speed_member(self):
+        original = copy.deepcopy((self.provider, self.manifest))
+        outputs = configure.prepare_volvo_configs(self.provider, self.manifest)
+        self.assertEqual((self.provider, self.manifest), original)
+        mapping = outputs["socketcan_provider_config.json"]["mappings"][0]
+        self.assertEqual(mapping["vss_path"], "Vehicle.ADAS.CruiseControl.SpeedSet")
+        self.assertEqual(mapping["direction"], "bidirectional")
+        self.assertEqual(mapping["actuation_binding"]["instance"], "standard_vehicle_actuators")
+
+        provider = outputs["socketcan_provider_lola_config.json"]
+        bridge = outputs["socketcan_bridge_lola_config.json"]
+        self.assertEqual(provider["global"]["applicationID"], 4002)
+        self.assertEqual(bridge["global"]["applicationID"], 4003)
+        for manifest in (provider, bridge):
+            datapoints = configure._configured_instance(
+                manifest, configure.BODY_CONTROL_INSTANCE
+            )
+            actuators = configure._configured_instance(
+                manifest, "/standard_vehicle_actuators"
+            )
+            self.assertIn(4003, datapoints["allowedProvider"]["QM"])
+            self.assertIn(4002, datapoints["allowedConsumer"]["QM"])
+            self.assertIn(4002, actuators["allowedProvider"]["QM"])
+            self.assertIn(4003, actuators["allowedConsumer"]["QM"])
+
+    def test_rejects_non_bidirectional_or_wrong_speed_mapping(self):
+        self.provider["mappings"][0]["vss_path"] = "Vehicle.Speed"
+        with self.assertRaisesRegex(ValueError, "bidirectional Volvo SpeedSet"):
+            configure.prepare_volvo_configs(self.provider, self.manifest)
 
 
 if __name__ == "__main__":

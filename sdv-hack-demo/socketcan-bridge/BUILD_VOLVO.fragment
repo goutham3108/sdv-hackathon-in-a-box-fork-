@@ -1,0 +1,42 @@
+rust_library(
+    name = "volvo_can_protocol",
+    srcs = [
+        "volvo_can_protocol.rs",
+        "volvo_dbc_generated.rs",
+    ],
+    crate_name = "volvo_can_protocol",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+)
+
+rust_binary(
+    name = "volvo-socketcan-bridge",
+    srcs = [
+        "socketcan.rs",
+        "volvo_socketcan_bridge_main.rs",
+    ],
+    crate_root = "volvo_socketcan_bridge_main.rs",
+    edition = "2024",
+    features = ["link_std_cpp_lib"],
+    deps = [
+        ":can_protocol",
+        ":volvo_can_protocol",
+        "//score/mw/com/example/vehicle-dynamics-example/com-api-gen",
+        "//score/mw/com/rust:score_com",
+        "@score_baselibs//score/log_rust/score_log",
+        "@score_baselibs//score/log_rust/stdout_logger",
+        "@score_communication_crate_index//:clap",
+        "@score_communication_crate_index//:libc",
+    ],
+)
+
+rust_test(
+    name = "volvo_can_protocol_test",
+    srcs = [
+        "volvo_can_protocol.rs",
+        "volvo_dbc_generated.rs",
+    ],
+    crate_root = "volvo_can_protocol.rs",
+    crate_name = "volvo_can_protocol_test",
+    edition = "2024",
+)

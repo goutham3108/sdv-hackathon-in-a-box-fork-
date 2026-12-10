@@ -172,6 +172,71 @@ def prepare_horn_configs(
     }
 
 
+def _configured_instance(manifest: dict[str, Any], specifier: str) -> dict[str, Any]:
+    matches = [
+        item for item in manifest["serviceInstances"]
+        if item["instanceSpecifier"] == specifier
+    ]
+    if len(matches) != 1 or len(matches[0]["instances"]) != 1:
+        raise ValueError(f"expected exactly one SHM instance {specifier}")
+    return matches[0]["instances"][0]
+
+
+def prepare_volvo_configs(
+    provider_config: dict[str, Any],
+    lola_config: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    provider_config = copy.deepcopy(provider_config)
+    if len(provider_config["mappings"]) != 1:
+        raise ValueError("Volvo profile must contain exactly one SpeedSet mapping")
+    mapping = provider_config["mappings"][0]
+    if (
+        mapping["vss_path"], mapping["datatype"], mapping["direction"],
+        mapping["service"], mapping["instance"], mapping["member"],
+        mapping.get("actuation_binding"), mapping.get("unit"),
+        mapping.get("scale"), mapping.get("offset"), mapping.get("min"),
+        mapping.get("max"),
+    ) != (
+        "Vehicle.ADAS.CruiseControl.SpeedSet", "int32", "bidirectional",
+        "BodyControlModuleService", "standard_vehicle_datapoints", "vehicle_speed",
+        {
+            "service": "BodyControlModuleService",
+            "instance": "standard_vehicle_actuators",
+            "member": "vehicle_speed",
+        },
+        "km/h", 1.0, 0.0, 0.0, 249.0,
+    ):
+        raise ValueError("expected the bidirectional Volvo SpeedSet mapping and SHM bindings")
+
+    provider = copy.deepcopy(lola_config)
+    provider["global"]["applicationID"] = 4002
+    bridge = copy.deepcopy(lola_config)
+    bridge["global"]["applicationID"] = BRIDGE_APPLICATION_ID
+    for manifest in (provider, bridge):
+        datapoints = _configured_instance(manifest, BODY_CONTROL_INSTANCE)
+        actuators = _configured_instance(manifest, "/standard_vehicle_actuators")
+        if not any(event["eventName"] == "vehicle_speed" for event in datapoints["events"]):
+            raise ValueError("datapoint SHM instance is missing vehicle_speed")
+        if not any(event["eventName"] == "vehicle_speed" for event in actuators["events"]):
+            raise ValueError("actuator SHM instance is missing vehicle_speed")
+        for app_id in (4002, BRIDGE_APPLICATION_ID):
+            if app_id not in datapoints["allowedConsumer"]["QM"]:
+                datapoints["allowedConsumer"]["QM"].append(app_id)
+        if BRIDGE_APPLICATION_ID not in datapoints["allowedProvider"]["QM"]:
+            datapoints["allowedProvider"]["QM"].append(BRIDGE_APPLICATION_ID)
+        for app_id in (4002, BRIDGE_APPLICATION_ID):
+            if app_id not in actuators["allowedConsumer"]["QM"]:
+                actuators["allowedConsumer"]["QM"].append(app_id)
+        if 4002 not in actuators["allowedProvider"]["QM"]:
+            actuators["allowedProvider"]["QM"].append(4002)
+
+    return {
+        "socketcan_provider_config.json": provider_config,
+        "socketcan_provider_lola_config.json": provider,
+        "socketcan_bridge_lola_config.json": bridge,
+    }
+
+
 def write_configs(
     body_manifest_path: Path,
     provider_config_path: Path,
@@ -179,8 +244,15 @@ def write_configs(
     output_root: Path,
     *,
     horn_profile: bool = False,
+    volvo_profile: bool = False,
 ) -> None:
-    if horn_profile:
+    if horn_profile and volvo_profile:
+        raise ValueError("choose either horn or Volvo profile")
+    if volvo_profile:
+        outputs = prepare_volvo_configs(
+            _read_json(provider_config_path), _read_json(provider_lola_config_path),
+        )
+    elif horn_profile:
         outputs = prepare_horn_configs(
             _read_json(provider_config_path), _read_json(provider_lola_config_path),
         )
@@ -198,16 +270,20 @@ def write_configs(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Prepare horn Tx/Rx or legacy speed SHM routing.")
+    parser = argparse.ArgumentParser(
+        description="Prepare CAN profiles and their matching SHM/provider routing."
+    )
     parser.add_argument("--body-manifest", type=Path, required=True)
     parser.add_argument("--provider-config", type=Path, required=True)
     parser.add_argument("--provider-lola-config", type=Path, required=True)
     parser.add_argument("--output-root", type=Path, required=True)
     parser.add_argument("--horn-profile", action="store_true")
+    parser.add_argument("--volvo-profile", action="store_true")
     args = parser.parse_args()
     write_configs(
         args.body_manifest, args.provider_config, args.provider_lola_config, args.output_root,
         horn_profile=args.horn_profile,
+        volvo_profile=args.volvo_profile,
     )
 
 

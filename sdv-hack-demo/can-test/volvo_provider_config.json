@@ -1,0 +1,28 @@
+{
+  "provider_name": "volvo_cruise_control_provider",
+  "queue_capacity": 256,
+  "stale_after_ms": 1000,
+  "mappings": [
+    {
+      "signal_id": 39,
+      "vss_path": "Vehicle.ADAS.CruiseControl.SpeedSet",
+      "datatype": "int32",
+      "service": "BodyControlModuleService",
+      "instance": "standard_vehicle_datapoints",
+      "member": "vehicle_speed",
+      "actuation_binding": {
+        "service": "BodyControlModuleService",
+        "instance": "standard_vehicle_actuators",
+        "member": "vehicle_speed"
+      },
+      "unit": "km/h",
+      "scale": 1.0,
+      "offset": 0.0,
+      "min": 0.0,
+      "max": 249.0,
+      "required_quality": "valid",
+      "direction": "bidirectional",
+      "cycle_time_ms": 100
+    }
+  ]
+}

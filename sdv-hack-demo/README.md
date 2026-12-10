@@ -27,8 +27,9 @@ bash sdv-hack-demo/scripts/package-pc.sh
 ```
 
 The build clones the pinned broker/proto revisions into `.build/kuksa-pc/`
-and applies the two existing integration patches there. This restores the
-original gateway adapter and its bidirectional horn Tx/Rx bindings.
+(or `.build/kuksa-pc-volvo-v3/` for the Volvo profile) and applies the integration
+patches there. This restores the original gateway adapter and its bidirectional
+horn Tx/Rx bindings.
 The existing external checkout and original patch files stay untouched.
 The bridge builds in the separate
 S-CORE workspace copy. The package creates
@@ -42,6 +43,25 @@ image without rebuilding or exporting it.
 See the [PC operator instructions](../README.md#build-and-package-on-the-pc)
 for startup commands and the optional relocated-package integration test.
 The existing ARM64 scripts remain separate; do not use them for a PC build.
+
+The Volvo cruise-control profile uses [volvo.dbc](can-test/volvo.dbc), which is
+included in the repository. It uses `CC_SetSpeed_x2DF` on CAN `0x2DF`, maps it
+bidirectionally through the existing `vehicle_speed` SHM event to
+`Vehicle.ADAS.CruiseControl.SpeedSet`, and writes the package to
+`dist/volvo-pc/` without replacing the horn package:
+
+```sh
+CAN_DEMO_PROFILE=volvo bash sdv-hack-demo/scripts/build-pc.sh
+CAN_DEMO_PROFILE=volvo bash sdv-hack-demo/scripts/package-pc.sh
+```
+
+The Volvo test app accepts only whole-number values from 0 to 249 km/h; higher
+raw values are documented as error/unavailable in the DBC. Run this profile on
+`vcan0` only, not a physical vehicle bus. For PC end-to-end tests, start the
+Body Control sample with the generated
+`.build/pc-demo/etc/body_control_module_socketcan_lola_config.json` before
+starting the broker/provider and CAN bridge; the PC package does not bundle
+that SHM source application. See the [Volvo run instructions](../README.md#run-the-volvo-profile).
 
 The default test-app menu provides:
 
@@ -58,6 +78,10 @@ Both modes use the same bidirectional horn signal. Both CAN frames carry
 one byte (`0` or `1`). The original SHM layouts remain different:
 Tx uses the existing 32-byte `HighBeamCommand` envelope; Rx uses the one-byte
 `HighBeamState`. The bridge performs this conversion without new provider code.
+The [horn DBC](can-test/horn_demo.dbc) defines both CAN messages and the
+`IsActive` signal. The build validates it with `cantools` and generates the
+Rust bridge constants from it; the CAN test app also encodes and decodes using
+that same DBC.
 
 ## KUKSA integration patches
 

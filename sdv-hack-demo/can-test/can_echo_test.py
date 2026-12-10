@@ -3,14 +3,22 @@
 
 import argparse
 import math
+from pathlib import Path
 import socket
 import struct
 import sys
 
+for dependency_path in (
+    Path(__file__).resolve().parent / "python-packages",
+    Path(__file__).resolve().parents[1] / ".build" / "can-python-packages",
+):
+    if dependency_path.is_dir():
+        sys.path.insert(0, str(dependency_path))
+
+import cantools
+
 CAN_INTERFACE = "vcan0"
 SPEED_TO_TEST_CAN_ID = 0x321
-HORN_TO_TEST_CAN_ID = 0x321
-HORN_FROM_TEST_CAN_ID = 0x322
 SPEED_FROM_TEST_CAN_ID = 0x322
 CAN_STANDARD_ID_MASK = 0x7FF
 CAN_EFF_FLAG = 0x80000000
@@ -18,6 +26,14 @@ CAN_RTR_FLAG = 0x40000000
 CAN_ERR_FLAG = 0x20000000
 MAX_SPEED_KMH = 300.0
 CAN_FRAME = struct.Struct("=IB3x8s")
+HORN_DATABASE = cantools.database.load_file(
+    Path(__file__).resolve().with_name("horn_demo.dbc"),
+    strict=True,
+)
+HORN_TARGET_MESSAGE = HORN_DATABASE.get_message_by_name("HornTarget")
+HORN_FEEDBACK_MESSAGE = HORN_DATABASE.get_message_by_name("HornFeedback")
+HORN_TO_TEST_CAN_ID = HORN_TARGET_MESSAGE.frame_id
+HORN_FROM_TEST_CAN_ID = HORN_FEEDBACK_MESSAGE.frame_id
 
 
 def encode_speed_frame(can_id: int, speed_kmh: float) -> bytes:
@@ -54,16 +70,33 @@ def decode_speed_frame(frame: bytes, expected_id: int) -> float | None:
 
 
 def decode_horn_frame(frame: bytes) -> bool | None:
-    payload = decode_payload(frame, HORN_TO_TEST_CAN_ID, 1)
+    payload = decode_payload(
+        frame,
+        HORN_TARGET_MESSAGE.frame_id,
+        HORN_TARGET_MESSAGE.length,
+    )
     if payload is None:
         return None
-    if payload[0] not in (0, 1):
-        raise ValueError("Horn target must be encoded as 0 or 1")
-    return bool(payload[0])
+    decoded = HORN_TARGET_MESSAGE.decode(
+        payload,
+        decode_choices=False,
+        scaling=False,
+    )
+    if HORN_TARGET_MESSAGE.encode(decoded, scaling=False) != payload:
+        raise ValueError("Horn target contains nonzero bits not described by the DBC")
+    return bool(decoded["IsActive"])
 
 
 def encode_horn_frame(active: bool) -> bytes:
-    return CAN_FRAME.pack(HORN_FROM_TEST_CAN_ID, 1, bytes([active]) + b"\0" * 7)
+    payload = HORN_FEEDBACK_MESSAGE.encode(
+        {"IsActive": int(active)},
+        scaling=False,
+    )
+    return CAN_FRAME.pack(
+        HORN_FEEDBACK_MESSAGE.frame_id,
+        len(payload),
+        payload.ljust(8, b"\0"),
+    )
 
 
 def run(response_speed: float | None) -> None:
@@ -106,14 +139,19 @@ def publish_value(active: bool) -> None:
     with socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW) as can_socket:
         can_socket.bind((CAN_INTERFACE,))
         can_socket.sendall(encode_horn_frame(active))
-    print(f"Published Vehicle.Body.Horn.IsActive={str(active).lower()} on CAN 0x322", flush=True)
+    print(
+        f"Published Vehicle.Body.Horn.IsActive={str(active).lower()} "
+        f"on CAN 0x{HORN_FROM_TEST_CAN_ID:03X}",
+        flush=True,
+    )
 
 
 def receive_values() -> None:
     with socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW) as can_socket:
         can_socket.bind((CAN_INTERFACE,))
         print(
-            "Receiving Vehicle.Body.Horn.IsActive targets on CAN 0x321. Ctrl+C returns to the menu.",
+            f"Receiving Vehicle.Body.Horn.IsActive targets on CAN "
+            f"0x{HORN_TO_TEST_CAN_ID:03X}. Ctrl+C returns to the menu.",
             flush=True,
         )
         while True:

@@ -1,17 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 
 pub const SPEED_TO_TEST_CAN_ID: u32 = 0x321;
-pub const HORN_TO_TEST_CAN_ID: u32 = 0x321;
-pub const HORN_FROM_TEST_CAN_ID: u32 = 0x322;
 pub const SPEED_FROM_TEST_CAN_ID: u32 = 0x322;
 pub const MAX_SPEED_KMH: f32 = 300.0;
 
+include!("can_dbc_generated.rs");
+
+pub const HORN_TO_TEST_CAN_ID: u32 = HORN_TARGET_CAN_ID;
+pub const HORN_FROM_TEST_CAN_ID: u32 = HORN_FEEDBACK_CAN_ID;
+
+pub fn encode_horn(active: bool) -> Result<Vec<u8>, &'static str> {
+    encode_horn_signal(active, HORN_TARGET_DLC, HORN_TARGET_START_BIT)
+}
+
 pub fn decode_horn(payload: &[u8]) -> Result<bool, &'static str> {
-    match payload {
-        [0] => Ok(false),
-        [1] => Ok(true),
-        _ => Err("horn CAN payload must contain one byte, 0 or 1"),
+    decode_horn_signal(payload, HORN_FEEDBACK_DLC, HORN_FEEDBACK_START_BIT)
+}
+
+fn encode_horn_signal(active: bool, dlc: usize, start_bit: usize) -> Result<Vec<u8>, &'static str> {
+    if dlc == 0 || dlc > 8 || start_bit >= dlc * 8 {
+        return Err("horn DBC signal does not fit its CAN message");
     }
+    let mut payload = vec![0; dlc];
+    if active {
+        payload[start_bit / 8] |= 1 << (start_bit % 8);
+    }
+    Ok(payload)
+}
+
+fn decode_horn_signal(
+    payload: &[u8],
+    dlc: usize,
+    start_bit: usize,
+) -> Result<bool, &'static str> {
+    if payload.len() != dlc || dlc == 0 || dlc > 8 || start_bit >= dlc * 8 {
+        return Err("horn CAN payload does not match the DBC message");
+    }
+    let signal_mask = 1 << (start_bit % 8);
+    let signal_byte = payload[start_bit / 8];
+    if signal_byte != 0 && signal_byte != signal_mask {
+        return Err("horn CAN payload has nonzero unused signal bits");
+    }
+    if payload
+        .iter()
+        .enumerate()
+        .any(|(index, byte)| index != start_bit / 8 && *byte != 0)
+    {
+        return Err("horn CAN payload has nonzero unused bytes");
+    }
+    Ok(payload[start_bit / 8] & signal_mask != 0)
 }
 
 pub fn encode_speed_kmh(speed: f32) -> Result<[u8; 4], &'static str> {
@@ -42,6 +79,8 @@ mod tests {
 
     #[test]
     fn horn_accepts_both_states_and_rejects_malformed_payloads() {
+        assert_eq!(encode_horn(false), Ok(vec![0]));
+        assert_eq!(encode_horn(true), Ok(vec![1]));
         assert_eq!(decode_horn(&[0]), Ok(false));
         assert_eq!(decode_horn(&[1]), Ok(true));
         for payload in [&[][..], &[2][..], &[1, 0][..]] {

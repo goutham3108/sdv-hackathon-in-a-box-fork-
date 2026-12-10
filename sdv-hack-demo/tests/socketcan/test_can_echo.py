@@ -12,9 +12,28 @@ script_path = (
 spec = importlib.util.spec_from_file_location("can_echo_test", script_path)
 can_echo = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(can_echo)
+generator_path = script_path.with_name("generate_can_dbc.py")
+generator_spec = importlib.util.spec_from_file_location("generate_can_dbc", generator_path)
+generator = importlib.util.module_from_spec(generator_spec)
+generator_spec.loader.exec_module(generator)
 
 
 class CanEchoProtocolTests(unittest.TestCase):
+    def test_dbc_defines_ids_lengths_and_generated_rust_contract(self):
+        definitions = generator.parse_can_database(
+            script_path.with_name("horn_demo.dbc")
+        )
+        self.assertEqual(
+            definitions,
+            {
+                "HORN_TARGET": {"can_id": 0x321, "dlc": 1, "start_bit": 0},
+                "HORN_FEEDBACK": {"can_id": 0x322, "dlc": 1, "start_bit": 0},
+            },
+        )
+        generated = generator.rust_source(definitions)
+        self.assertIn("HORN_TARGET_CAN_ID: u32 = 801", generated)
+        self.assertIn("HORN_FEEDBACK_CAN_ID: u32 = 802", generated)
+
     def test_menu_publishes_entered_value_without_waiting_for_a_frame(self):
         with (
             patch("builtins.input", side_effect=["1", "nan", "hello", "true", "b", "0"]),
@@ -61,9 +80,14 @@ class CanEchoProtocolTests(unittest.TestCase):
         for text, expected in (("true", True), ("1", True), ("false", False), ("0", False)):
             self.assertEqual(can_echo.parse_horn(text), expected)
             frame = can_echo.encode_horn_frame(expected)
+            raw = can_echo.decode_payload(frame, can_echo.HORN_FROM_TEST_CAN_ID, 1)
             self.assertEqual(
-                can_echo.decode_payload(frame, can_echo.HORN_FROM_TEST_CAN_ID, 1),
-                bytes([expected]),
+                can_echo.HORN_FEEDBACK_MESSAGE.decode(
+                    raw,
+                    decode_choices=False,
+                    scaling=False,
+                )["IsActive"],
+                expected,
             )
 
     def test_speed_frame_round_trip(self):

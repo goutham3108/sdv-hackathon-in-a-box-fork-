@@ -1547,7 +1547,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..285e3581f4a001be3d2e085a086dd59a1f63d879
 --- /dev/null
 +++ b/mw_com_provider/generated/gateway_bindings.rs
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,93 @@
 +use crate::generated::GenericMwComElement;
 +pub const GATEWAY_BINDINGS: &[GenericMwComElement] = &[
 +GenericMwComElement { service_name: "/body_control_module_tx", instance_name: "local_tx", instance_specifier: "/body_control_module/local_tx", member_name: "horn_state", element_kind: "event", payload_type: "HighBeamCommand", sample_size: 32, sample_alignment: 16, has_serialized_format: false },
@@ -1639,6 +1639,7 @@ index 0000000000000000000000000000000000000000..285e3581f4a001be3d2e085a086dd59a
 +GenericMwComElement { service_name: "/body_control_module_rx", instance_name: "network_rx", instance_specifier: "/body_control_module/network_rx", member_name: "transmission_performance_mode_state", element_kind: "event", payload_type: "BodySignalText", sample_size: 48, sample_alignment: 16, has_serialized_format: false },
 +GenericMwComElement { service_name: "/vehicle_high_beam_rx", instance_name: "network_rx", instance_specifier: "/vehicle_high_beam/network_rx", member_name: "high_beam_state", element_kind: "event", payload_type: "HighBeamState", sample_size: 1, sample_alignment: 1, has_serialized_format: false },
 +GenericMwComElement { service_name: "VehicleDynamicsService", instance_name: "network_rx", instance_specifier: "/Vehicle/Service2/Instance", member_name: "speed", element_kind: "event", payload_type: "SpeedSample", sample_size: 16, sample_alignment: 8, has_serialized_format: false },
++GenericMwComElement { service_name: "BodyControlModuleService", instance_name: "standard_vehicle_actuators", instance_specifier: "/standard_vehicle_actuators", member_name: "vehicle_speed", element_kind: "event", payload_type: "VehicleSpeed", sample_size: 4, sample_alignment: 4, has_serialized_format: false },
 +];
 diff --git a/mw_com_provider/generated/gateway_runtime.rs b/mw_com_provider/generated/gateway_runtime.rs
 new file mode 100644
@@ -2592,7 +2593,7 @@ index 46b124949c570998fdaeded78afb5631bba6a0d6..c952f236d6199259dcf4b64c7e422696
 +      "min": null,
 +      "max": null,
 +      "required_quality": "valid",
-+      "direction": "datapoint",
++      "direction": "bidirectional",
 +      "cycle_time_ms": 100
 +    }
 +  ]
@@ -3628,7 +3629,7 @@ index 3edb853be08c91ade5852665d58e92df2eb4a6bf..601f918660efdda5403328a7237a2d29
                          instance_name: binding.instance_name.to_string(),
                          instance_specifier,
                          subscription,
-@@ -484,18 +1026,643 @@ impl ScoreRuntimeAdapter for LolaScoreRuntimeAdapter {
+@@ -484,18 +1026,657 @@ impl ScoreRuntimeAdapter for LolaScoreRuntimeAdapter {
          message: MwComMessage,
      ) -> Result<(), MwComProviderError> {
          match (binding.service_name, binding.member_name) {
@@ -4278,6 +4279,20 @@ index 3edb853be08c91ade5852665d58e92df2eb4a6bf..601f918660efdda5403328a7237a2d29
 +                    Self::score_error("SCORE rear_passenger_door_is_open publish failed", error)
 +                })
              }
++            ("BodyControlModuleService", "vehicle_speed") => {
++                let value = numeric_value(&message.value, binding).map(|value| value as f32)?;
++                let producer = self.ensure_bodycontrolmoduleservice_offered_producer(binding)?;
++                tracing::debug!(value = ?value, "SCORE vehicle_speed actuation sample publishing");
++                let uninit_sample = producer.vehicle_speed.allocate().map_err(|error| {
++                    Self::score_error("SCORE vehicle_speed allocate failed", error)
++                })?;
++                let sample = uninit_sample.write(
++                    crate::mw_com_provider_types::vehicle::VehicleSpeed { value: value },
++                );
++                sample.send().map_err(|error| {
++                    Self::score_error("SCORE vehicle_speed publish failed", error)
++                })
++            }
              (_, other) => Err(MwComProviderError::Transport(format!(
                  "SCORE actuation is not generated for {}:{}",
 diff --git a/mw_com_provider/generated/mw_com_provider_metadata.rs b/mw_com_provider/generated/mw_com_provider_metadata.rs
@@ -5790,7 +5805,7 @@ index 0000000000000000000000000000000000000000..0c7ce77d6e76958fe08c90f3b3c9588f
 +              "sample_size": 4,
 +              "sample_alignment": 4,
 +              "has_serialized_format": false,
-+              "provider": { "service": "BodyControlModuleService", "instance": "standard_vehicle", "vss": { "signal_id": 3039, "path": "Vehicle.Speed", "datatype": "float", "unit": "km/h", "required_quality": "valid", "direction": "datapoint", "cycle_time_ms": 100 } }
++              "provider": { "service": "BodyControlModuleService", "instance": "standard_vehicle", "vss": { "signal_id": 3039, "path": "Vehicle.Speed", "datatype": "float", "unit": "km/h", "required_quality": "valid", "direction": "bidirectional", "cycle_time_ms": 100 } }
 +            }
 +          ]
 +        }

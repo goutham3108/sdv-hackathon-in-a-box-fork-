@@ -36,11 +36,13 @@ Use an x86-64 Linux PC with Bazel, Rust stable (1.96+), Python 3.10+,
 rsync, file, and the native libraries required by KUKSA (including libacl).
 The existing external KUKSA Git checkout and initialized proto submodule
 provide local clone sources. Missing incubation sources are downloaded at
-the pinned revision. The PC build creates a clean checkout at
-`sdv-hack-demo/.build/kuksa-pc/` using the pinned revisions and applies the two
-existing integration patches there. This restores the original gateway-facing
-Tx/Rx bindings, including bidirectional horn support. The existing external
-source checkout, patch files, and original S-CORE sources remain untouched.
+the pinned revision. The PC build creates a clean checkout using the pinned
+revisions and applies the two integration patches there. The default horn
+profile uses `sdv-hack-demo/.build/kuksa-pc/`; the Volvo profile uses the
+separate `sdv-hack-demo/.build/kuksa-pc-volvo-v3/` checkout so profile-specific
+patch changes do not disturb the existing build. This restores the original
+gateway-facing Tx/Rx bindings, including bidirectional horn support. The
+existing external source checkout and original S-CORE sources remain untouched.
 
 ```sh
 bash sdv-hack-demo/scripts/build-pc.sh
@@ -140,6 +142,46 @@ other CAN demos first (the test shares `vcan0` but isolates its SHM instances):
 ```sh
 SDV_TEST_PC_PACKAGE=1 python3 -m unittest discover \
   -s sdv-hack-demo/tests/socketcan -p test_pc_package.py
+```
+
+### Run the Volvo profile
+
+The Volvo package uses the local Body Control example as its shared-memory
+source. After building and packaging the Volvo profile, start these processes
+from the repository root in separate terminals:
+
+```sh
+# Terminal 1: offer the Body Control SHM datapoint and actuator services
+./sdv-hack-demo/.build/communication/bazel-bin/score/mw/com/example/vehicle-dynamics-example/body-control-module-example \
+  --run-mode both \
+  --service-instance-manifest "$PWD/sdv-hack-demo/.build/pc-demo/etc/body_control_module_socketcan_lola_config.json"
+
+# Terminal 2: start the KUKSA Databroker and provider
+cd sdv-hack-demo/dist/volvo-pc
+bash kuksa-to-shm/start.sh
+
+# Terminal 3: start the SocketCAN bridge
+cd sdv-hack-demo/dist/volvo-pc
+bash can/start.sh
+
+# Terminal 4: receive CAN actuation frames
+cd sdv-hack-demo/dist/volvo-pc
+python3 can/can_echo_test.py --mode receive
+```
+
+In another terminal, publish feedback to KUKSA and check it:
+
+```sh
+cd sdv-hack-demo/dist/volvo-pc
+python3 can/can_echo_test.py --mode publish --value 80
+./kuksa-to-shm/databroker-cli get Vehicle.ADAS.CruiseControl.SpeedSet
+```
+
+To send a KUKSA actuator target and verify the corresponding CAN frame in
+Terminal 4:
+
+```sh
+./kuksa-to-shm/databroker-cli actuate Vehicle.ADAS.CruiseControl.SpeedSet 90
 ```
 
 ## Repository layout

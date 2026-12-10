@@ -7,8 +7,35 @@ repo_root="$(cd "${script_dir}/../.." && pwd)"
 communication_root="${COMMUNICATION_ROOT:-${repo_root}/communication}"
 build_root="${SOCKETCAN_BUILD_ROOT:-${repo_root}/sdv-hack-demo/.build/communication}"
 pc_root="${repo_root}/sdv-hack-demo/.build/pc-demo"
-kuksa_root="${repo_root}/sdv-hack-demo/.build/kuksa-pc"
+can_profile="${CAN_DEMO_PROFILE:-horn}"
+default_kuksa_root="${repo_root}/sdv-hack-demo/.build/kuksa-pc"
+if [[ "${can_profile}" == volvo ]]; then
+    default_kuksa_root="${repo_root}/sdv-hack-demo/.build/kuksa-pc-volvo-v3"
+fi
+kuksa_root="${KUKSA_PC_ROOT:-${default_kuksa_root}}"
+volvo_dbc_path="${VOLVO_DBC_PATH:-${repo_root}/sdv-hack-demo/can-test/volvo.dbc}"
+provider_lola_config="${communication_root}/score/mw/com/example/vehicle-dynamics-example/etc/mw_com_config.json"
 source "${repo_root}/sdv-hack-demo/patches/databroker-baseline.env"
+
+case "${can_profile}" in
+    horn)
+        provider_config="${repo_root}/sdv-hack-demo/can-test/horn_provider_config.json"
+        profile_args=(--horn-profile)
+        ;;
+    volvo)
+        [[ -f "${volvo_dbc_path}" ]] || {
+            printf 'ERROR: Volvo DBC file not found: %s\n' "${volvo_dbc_path}" >&2
+            exit 1
+        }
+        provider_config="${repo_root}/sdv-hack-demo/can-test/volvo_provider_config.json"
+        provider_lola_config="${communication_root}/score/mw/com/example/vehicle-dynamics-example/etc/body_control_module_lola_config.json"
+        profile_args=(--volvo-profile)
+        ;;
+    *)
+        printf 'ERROR: Unsupported CAN_DEMO_PROFILE: %s\n' "${can_profile}" >&2
+        exit 1
+        ;;
+esac
 
 [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || {
     printf 'ERROR: This build targets an x86-64 Linux PC.\n' >&2
@@ -65,12 +92,16 @@ export CARGO_TARGET_DIR="${repo_root}/sdv-hack-demo/.build/pc-target"
 
 python3 "${repo_root}/sdv-hack-demo/tools/configure_socketcan_demo.py" \
     --body-manifest "${communication_root}/score/mw/com/example/vehicle-dynamics-example/etc/mw_com_config.json" \
-    --provider-config "${repo_root}/sdv-hack-demo/can-test/horn_provider_config.json" \
-    --provider-lola-config "${communication_root}/score/mw/com/example/vehicle-dynamics-example/etc/mw_com_config.json" \
-    --horn-profile \
+    --provider-config "${provider_config}" \
+    --provider-lola-config "${provider_lola_config}" \
+    "${profile_args[@]}" \
     --output-root "${pc_root}"
 
-for binary in "${example_dir}/body-control-module-example" "${example_dir}/socketcan-bridge" \
+bridge_binary="${example_dir}/socketcan-bridge"
+if [[ "${can_profile}" == volvo ]]; then
+    bridge_binary="${example_dir}/volvo-socketcan-bridge"
+fi
+for binary in "${example_dir}/body-control-module-example" "${bridge_binary}" \
     "${CARGO_TARGET_DIR}/x86_64-unknown-linux-gnu/release/databroker-mw-com" \
     "${CARGO_TARGET_DIR}/x86_64-unknown-linux-gnu/release/databroker-cli"; do
     file "${binary}"

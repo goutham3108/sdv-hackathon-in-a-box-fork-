@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use can_protocol::{
-    HORN_FROM_TEST_CAN_ID, HORN_TO_TEST_CAN_ID, SPEED_TO_TEST_CAN_ID, decode_horn,
-    decode_speed_kmh, encode_speed_kmh,
+    HORN_FROM_TEST_CAN_ID, HORN_TO_TEST_CAN_ID, SPEED_FROM_TEST_CAN_ID, SPEED_TO_TEST_CAN_ID, decode_horn,
+    decode_speed_kmh, encode_horn, encode_speed_kmh,
 };
 use libc::{self, c_int, c_void};
 use std::ffi::CString;
@@ -48,6 +48,16 @@ pub struct VcanSocket {
 
 impl VcanSocket {
     pub fn open() -> io::Result<Self> {
+        Self::open_with_filters(&[HORN_FROM_TEST_CAN_ID])
+    }
+
+    pub fn open_with_filters(can_ids: &[u32]) -> io::Result<Self> {
+        if can_ids.is_empty() || can_ids.iter().any(|id| id & !CAN_SFF_MASK != 0) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "SocketCAN filters must contain standard 11-bit CAN identifiers",
+            ));
+        }
         let interface = CString::new("vcan0").expect("static interface name");
         let ifindex = unsafe { libc::if_nametoindex(interface.as_ptr()) };
         if ifindex == 0 {
@@ -79,11 +89,25 @@ impl VcanSocket {
             return Err(io::Error::last_os_error());
         }
 
-        let filter = CanFilter {
-            can_id: HORN_FROM_TEST_CAN_ID,
-            can_mask: CAN_SFF_MASK | CAN_EFF_FLAG | CAN_RTR_FLAG,
+        let filters = can_ids
+            .iter()
+            .map(|can_id| CanFilter {
+                can_id: *can_id,
+                can_mask: CAN_SFF_MASK | CAN_EFF_FLAG | CAN_RTR_FLAG,
+            })
+            .collect::<Vec<_>>();
+        let filter_result = unsafe {
+            libc::setsockopt(
+                fd.as_raw_fd(),
+                SOL_CAN_RAW,
+                CAN_RAW_FILTER,
+                filters.as_ptr() as *const c_void,
+                (size_of::<CanFilter>() * filters.len()) as libc::socklen_t,
+            )
         };
-        set_socket_option(fd.as_raw_fd(), SOL_CAN_RAW, CAN_RAW_FILTER, &filter)?;
+        if filter_result < 0 {
+            return Err(io::Error::last_os_error());
+        }
 
         let receive_own_messages: c_int = 0;
         set_socket_option(
@@ -103,10 +127,18 @@ impl VcanSocket {
     }
 
     pub fn send_horn(&self, active: bool) -> io::Result<()> {
-        self.send_payload(HORN_TO_TEST_CAN_ID, &[u8::from(active)])
+        let payload = encode_horn(active)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        self.send_payload(HORN_TO_TEST_CAN_ID, &payload)
     }
 
-    fn send_payload(&self, can_id: u32, payload: &[u8]) -> io::Result<()> {
+    pub fn send_payload(&self, can_id: u32, payload: &[u8]) -> io::Result<()> {
+        if can_id > CAN_SFF_MASK || payload.len() > 8 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "SocketCAN frame must use an 11-bit ID and at most eight data bytes",
+            ));
+        }
         let mut frame = CanFrame {
             can_id,
             len: payload.len() as u8,
@@ -135,7 +167,7 @@ impl VcanSocket {
     }
 
     pub fn receive_speed_response(&self) -> io::Result<Option<f32>> {
-        let Some(frame) = self.receive_frame()? else {
+        let Some(frame) = self.receive_frame(SPEED_FROM_TEST_CAN_ID)? else {
             return Ok(None);
         };
         if frame.len != 4 {
@@ -150,7 +182,7 @@ impl VcanSocket {
     }
 
     pub fn receive_horn_feedback(&self) -> io::Result<Option<bool>> {
-        let Some(frame) = self.receive_frame()? else {
+        let Some(frame) = self.receive_frame(HORN_FROM_TEST_CAN_ID)? else {
             return Ok(None);
         };
         let payload = frame.data.get(..usize::from(frame.len)).ok_or_else(|| {
@@ -164,7 +196,20 @@ impl VcanSocket {
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
     }
 
-    fn receive_frame(&self) -> io::Result<Option<CanFrame>> {
+    pub fn receive_payload(&self, can_id: u32) -> io::Result<Option<Vec<u8>>> {
+        let Some(frame) = self.receive_frame(can_id)? else {
+            return Ok(None);
+        };
+        let payload = frame.data.get(..usize::from(frame.len)).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "CAN payload exceeds eight bytes",
+            )
+        })?;
+        Ok(Some(payload.to_vec()))
+    }
+
+    fn receive_frame(&self, expected_id: u32) -> io::Result<Option<CanFrame>> {
         let mut descriptor = libc::pollfd {
             fd: self.fd.as_raw_fd(),
             events: libc::POLLIN,
@@ -204,7 +249,7 @@ impl VcanSocket {
         }
         if received != size_of::<CanFrame>() as isize
             || frame.can_id & (CAN_EFF_FLAG | CAN_RTR_FLAG) != 0
-            || frame.can_id & CAN_SFF_MASK != HORN_FROM_TEST_CAN_ID
+            || frame.can_id & CAN_SFF_MASK != expected_id
         {
             return Ok(None);
         }
